@@ -731,10 +731,10 @@ MetricSample:
       type: integer          # 0..10_000 (basis points, two decimal places)
       default: 0
     mem_bytes:
-      type: integer
+      type: bigint           # bytes: an int4 overflows above 2 GiB
       default: 0
     rss_bytes:
-      type: integer
+      type: bigint
       default: 0
     sampled_at:
       type: timestamp

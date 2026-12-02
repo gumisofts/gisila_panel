@@ -8,8 +8,9 @@ PartOf=gisila-panel.service
 
 [Service]
 Type=simple
-User=root
-Group=root
+# Runs as root, the default. Don't write User=root here: with an explicit
+# User= and NoNewPrivileges, systemd 255 drops CAP_SETUID from the worker,
+# so runuser fails ("cannot set user id") and every build breaks.
 WorkingDirectory=/srv/gisila
 EnvironmentFile=/etc/gisila/.env
 # Run the agent directly — no sudo required because the worker itself is root.
@@ -20,7 +21,35 @@ Environment=AGENT_MODE=direct
 ExecStart=/usr/local/bin/gisila-worker
 Restart=on-failure
 RestartSec=5
+
+# ── Sandbox ──────────────────────────────────────────────────────────────
+# The worker administers the host: it writes /etc (nginx, systemd, apt,
+# postfix, ssh), /opt, /srv and /home, runs apt, certbot, ufw and useradd.
+# So ProtectSystem/ProtectHome and dropping root are not options here.
+# What it must not do is hand root to the tenant code it runs: builds
+# (npm install, pip, cargo build scripts) run as its children through
+# runuser, and inherit everything below.
+#
+# No setuid/setcap escalation from build processes (sudo, pkexec, su).
+# Root itself loses nothing: it already holds every privilege.
+NoNewPrivileges=true
+# The worker's own /tmp. Apps run by supervisord share the host /tmp and
+# the worker writes a few fixed /tmp paths as root.
+PrivateTmp=true
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+LockPersonality=true
 RestrictRealtime=true
+SystemCallArchitectures=native
+# Never needed to administer apps; denied to builds too.
+CapabilityBoundingSet=~CAP_SYS_BOOT CAP_SYS_MODULE CAP_SYS_TIME CAP_SYS_RAWIO CAP_SYS_PACCT CAP_SYSLOG CAP_WAKE_ALARM CAP_BLOCK_SUSPEND CAP_LINUX_IMMUTABLE
+SystemCallFilter=~@reboot @swap @clock @module @raw-io @cpu-emulation @obsolete
+SystemCallErrorNumber=EPERM
+# Not set, on purpose: ProtectKernelTunables (ufw writes /proc/sys),
+# ProtectKernelModules (netfilter modules), ProtectControlGroups,
+# RestrictSUIDSGID (apt installs setuid files), MemoryDenyWriteExecute
+# (builds run JITs).
 
 [Install]
 WantedBy=multi-user.target

@@ -250,8 +250,8 @@ CREATE TABLE "metric_samples" (
   "id" BIGSERIAL PRIMARY KEY,
   "app_id" BIGINT NOT NULL,
   "cpu_percent" INTEGER DEFAULT 0,
-  "mem_bytes" INTEGER DEFAULT 0,
-  "rss_bytes" INTEGER DEFAULT 0,
+  "mem_bytes" BIGINT DEFAULT 0,
+  "rss_bytes" BIGINT DEFAULT 0,
   "sampled_at" TIMESTAMP WITH TIME ZONE NOT NULL
 );
 

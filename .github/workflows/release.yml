@@ -43,24 +43,43 @@ jobs:
           VERSION="${TAG#v}"
           VERSION="$VERSION" bash infra/build-release.sh
 
-      - name: Create GitHub Release and upload asset
+      # Each build job only hands its files on. Creating the release from
+      # both jobs at once raced: one job's create or VERSION upload got
+      # HTTP 422 and the run went red although every asset was uploaded.
+      - name: Keep the build for the publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: |
+            dist/gisila-release-linux-${{ matrix.arch }}.tar.gz
+            dist/gisila-release-linux-${{ matrix.arch }}.tar.gz.sha256
+            dist/VERSION
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+
+      - name: Create GitHub Release and upload assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ github.ref_name }}"
-          ARCH="${{ matrix.arch }}"
-          TARBALL="dist/gisila-release-linux-${ARCH}.tar.gz"
-          VERSION_FILE="dist/VERSION"
+          REPO="${{ github.repository }}"
+          # Both builds write the same VERSION; publish one copy.
+          cmp dist/release-x64/VERSION dist/release-arm64/VERSION
+          ASSETS=(dist/release-*/gisila-release-linux-*.tar.gz*
+                  dist/release-x64/VERSION)
 
-          # Create the release (skip if it already exists, e.g. created manually
-          # or by the other arch job racing us).
-          gh release create "$TAG" \
-            --repo "${{ github.repository }}" \
-            --title "Gisila Panel $TAG" \
-            --generate-notes \
-            || true
-
-          # Both jobs upload VERSION with --clobber; content is identical.
-          gh release upload "$TAG" "$TARBALL" "$TARBALL.sha256" "$VERSION_FILE" \
-            --repo "${{ github.repository }}" \
-            --clobber
+          # A release made by hand before the tag build is reused, not an error.
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$REPO" \
+              --title "Gisila Panel $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" "${ASSETS[@]}" --repo "$REPO" --clobber

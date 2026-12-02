@@ -186,7 +186,14 @@ Future<Handler> application() async {
         router.mount('/admin', adminHandler());
         logger.i('GisilaStudio enabled at /admin (STUDIO_ENABLED)');
       }
-      router.mount('/docs', docsHandler(spec));
+      // Swagger UI, ReDoc and the spec live at /docs, /redoc and
+      // /openapi.json (docs/API.md). The /docs mount keeps the older
+      // /docs/docs, /docs/redoc and /docs/openapi.json URLs working.
+      final docs = docsHandler(spec, title: 'Gisila Panel API');
+      router.mount('/docs', docs);
+      router.get('/docs', docs);
+      router.get('/redoc', docs);
+      router.get('/openapi.json', docs);
       router.mount('/', withPanelUiHeaders(_panelUiHandler()));
     },
   );
@@ -253,7 +260,7 @@ bool _isSpaNavigation(Request req) {
   final segments = req.url.pathSegments;
   final first = segments.isEmpty ? '' : segments.first;
   // Tooling / API namespaces that own their own HTML or protocol handlers.
-  const reserved = {'ws', 'mcp', 'admin', 'docs', 'openapi.json', 'assets', 'favicon.ico'};
+  const reserved = {'ws', 'mcp', 'admin', 'docs', 'redoc', 'openapi.json', 'assets', 'favicon.ico'};
   if (reserved.contains(first)) return false;
 
   // A static asset request (the last segment has a file extension) must reach
