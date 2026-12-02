@@ -32,9 +32,9 @@ Future<void> main(List<String> args) async {
 
   logger.i('gisila-panel: HTTP server listening on :$port'
       '${isDev ? ' (hot-reload)' : ''}');
-  logger.i('  docs       → http://localhost:$port/docs/docs');
+  logger.i('  docs       → http://localhost:$port/docs');
   logger.i('  admin      → http://localhost:$port/admin');
-  logger.i('  openapi    → http://localhost:$port/docs/openapi.json');
+  logger.i('  openapi    → http://localhost:$port/openapi.json');
 }
 
 Future<void> _createProdServer(int port) async {
