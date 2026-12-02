@@ -2196,10 +2196,8 @@ SigningTable            refile:/etc/opendkim/SigningTable
   }
 
   // Validate Postfix config before touching running services.
-  final cfgCheck = await Process.run(
-    _isRoot ? 'postfix' : 'sudo',
-    [if (!_isRoot) '--non-interactive', 'postfix', 'check'],
-  );
+  final checkCmd = _postfixCheckCmd();
+  final cfgCheck = await Process.run(checkCmd.first, checkCmd.sublist(1));
   if (cfgCheck.exitCode != 0) {
     stderr.writeln(
         'mail_ensure_stack: postfix check:\n${cfgCheck.stderr}');
@@ -2543,10 +2541,8 @@ Future<void> _mailSync(
 
   // Validate Postfix config before restarting — a broken config causes smtpd
   // to accept TCP connections then immediately drop them with no banner.
-  final checkResult = await Process.run(
-    _isRoot ? 'postfix' : 'sudo',
-    [if (!_isRoot) '--non-interactive', 'postfix', 'check'],
-  );
+  final checkCmd = _postfixCheckCmd();
+  final checkResult = await Process.run(checkCmd.first, checkCmd.sublist(1));
   if (checkResult.exitCode != 0) {
     stderr.writeln(
         'mail_sync: postfix check failed:\n${checkResult.stderr}');
@@ -3728,6 +3724,15 @@ final bool _isRoot = () {
 /// Build a command list, prepending `sudo` only when not already root.
 List<String> _priv(String exe, List<String> args) =>
     _isRoot ? [exe, ...args] : ['sudo', exe, ...args];
+
+/// `postfix check`, through `sudo --non-interactive` when not root.
+///
+/// As root this used to run `postfix postfix check`, which always fails
+/// ("unknown command: 'postfix'"), so mail sync aborted before restarting
+/// the mail daemons on every root (AGENT_MODE=direct) install.
+List<String> _postfixCheckCmd() => _isRoot
+    ? const ['postfix', 'check']
+    : const ['sudo', '--non-interactive', 'postfix', 'check'];
 
 /// Run a privileged command — directly when root, otherwise via sudo.
 Future<void> _sudo(String exe, List<String> args, {bool failOk = false}) {
