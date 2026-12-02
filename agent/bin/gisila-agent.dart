@@ -4170,6 +4170,20 @@ String _mcHostUrl(String endpoint, String accessKey, String secretKey) {
 /// Run an `mc` command against the admin alias `gx`. `mc` talks to the S3 API
 /// over the network and needs no privileges, so it runs as the agent user with
 /// credentials injected via the MC_HOST_gx environment variable.
+/// Anonymous read of [bucket]'s objects by key: s3:GetObject only, no
+/// s3:ListBucket (matches S3Client.setPublicRead for Garage).
+String _publicReadPolicy(String bucket) => jsonEncode({
+      'Version': '2012-10-17',
+      'Statement': [
+        {
+          'Effect': 'Allow',
+          'Principal': {'AWS': ['*']},
+          'Action': ['s3:GetObject'],
+          'Resource': ['arn:aws:s3:::$bucket/*'],
+        }
+      ],
+    });
+
 Future<ProcessResult> _mc(
   List<String> args, {
   String? endpoint,
@@ -4244,11 +4258,20 @@ Future<void> _bucketCreate({
   await _mc(['mb', '--ignore-existing', 'gx/$bucket'],
       endpoint: c['endpoint'], accessKey: c['accessKey'], secretKey: c['secretKey']);
 
-  // Public buckets get an anonymous download policy.
+  // Public buckets: anyone may read an object by its key, but not list the
+  // bucket. mc's `download` preset also grants s3:ListBucket, which let
+  // anyone enumerate every key and fetch each one.
   if (public) {
-    await _mc(['anonymous', 'set', 'download', 'gx/$bucket'],
-        endpoint: endpoint, accessKey: accessKey, secretKey: secretKey,
-        failOk: true);
+    final dir = await Directory.systemTemp.createTemp('gisila_anon_');
+    try {
+      final policyFile = File('${dir.path}/policy.json')
+        ..writeAsStringSync(_publicReadPolicy(bucket));
+      await _mc(['anonymous', 'set-json', policyFile.path, 'gx/$bucket'],
+          endpoint: endpoint, accessKey: accessKey, secretKey: secretKey,
+          failOk: true);
+    } finally {
+      await dir.delete(recursive: true);
+    }
   }
 
   // MinIO: mint a dedicated user scoped to just this bucket. External providers
