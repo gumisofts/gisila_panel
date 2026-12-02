@@ -38,30 +38,108 @@ class StorageService extends Service {
   /// Whether [kind] is a server the panel installs and runs on this host.
   static bool isLocal(String kind) => kind == 'garage' || kind == 'minio';
 
-  /// Install (or re-install) the self-hosted Garage server. One local server
-  /// is allowed (an existing MinIO counts); a failed one is replaced.
+  /// Why Garage can't be installed on [port] next to the [existing]
+  /// providers, or null.
+  ///
+  /// One Garage per host. A MinIO may stay installed alongside it (migration
+  /// mode): its buckets are copied to Garage while the apps keep using MinIO,
+  /// then the apps switch over and MinIO is removed. A failed Garage doesn't
+  /// count; [installGarage] replaces it.
+  static String? garageInstallConflict(
+    Iterable<({String kind, String status, String endpoint})> existing,
+    int port,
+  ) {
+    for (final p in existing) {
+      if (p.kind == 'garage' && p.status != 'failed') {
+        return 'Garage is already installed.';
+      }
+    }
+    // Garage takes port..port+2; MinIO its API port and the console on +1.
+    final garagePorts = {port, port + 1, port + 2};
+    for (final p in existing.where((p) => p.kind == 'minio')) {
+      final minioPort = Uri.tryParse(p.endpoint)?.port;
+      if (minioPort == null) continue;
+      if (garagePorts.contains(minioPort) ||
+          garagePorts.contains(minioPort + 1)) {
+        return 'Ports $port-${port + 2} overlap MinIO (${p.endpoint}); '
+            'pick another port.';
+      }
+    }
+    return null;
+  }
+
+  /// Lower-case host of [url], or null when there is none.
+  static String? hostOf(String? url) {
+    final host = Uri.tryParse((url ?? '').trim())?.host.toLowerCase() ?? '';
+    return host.isEmpty ? null : host;
+  }
+
+  /// Why [urls] can't be published for provider [selfId], or null: each
+  /// hostname gets one nginx vhost, so two providers can't share one. During
+  /// a MinIO to Garage move, MinIO gives its hostname up first (expose with
+  /// an empty URL), then Garage takes it.
+  static String? publicHostConflict(
+    Iterable<({int id, String displayName, String? publicUrl, String? consoleUrl})>
+        providers,
+    int? selfId,
+    Iterable<String?> urls,
+  ) {
+    final wanted = urls.map(hostOf).whereType<String>().toSet();
+    for (final p in providers) {
+      if (p.id == selfId) continue;
+      for (final taken in [hostOf(p.publicUrl), hostOf(p.consoleUrl)]) {
+        if (taken != null && wanted.contains(taken)) {
+          return '$taken is already used by "${p.displayName}". Clear it '
+              'there first.';
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<List<({int id, String displayName, String? publicUrl, String? consoleUrl})>>
+      _providerHosts() async {
+    final all = await Query<StorageProvider>(StorageProviderTable.metadata)
+        .all(_db.context());
+    return [
+      for (final p in all)
+        (
+          id: p.id!,
+          displayName: p.displayName,
+          publicUrl: p.publicUrl,
+          consoleUrl: p.consoleUrl,
+        ),
+    ];
+  }
+
+  /// Install (or re-install) the self-hosted Garage server. See
+  /// [garageInstallConflict] for what may already be installed.
   Future<StorageProvider> installGarage({
     required String displayName,
     int port = 3900,
     String? publicUrl,
   }) async {
-    final existing = await Query<StorageProvider>(StorageProviderTable.metadata)
-        .where(StorageProviderTable.kind.inList(['garage', 'minio']))
-        .first(_db.context());
-    if (existing != null) {
-      if (existing.status == 'failed') {
-        await Query<StorageProvider>(StorageProviderTable.metadata)
-            .where(StorageProviderTable.id.eq(existing.id!))
-            .delete()
-            .run(_db.context());
-      } else {
-        throw HttpException(409,
-            'A storage server (${existing.kind}) is already installed.');
-      }
-    }
     // Garage also takes port+1 (RPC) and port+2 (website endpoint).
     if (port < 1024 || port > 65533) {
       throw HttpException(422, 'Port must be between 1024 and 65533.');
+    }
+    final locals = await Query<StorageProvider>(StorageProviderTable.metadata)
+        .where(StorageProviderTable.kind.inList(['garage', 'minio']))
+        .all(_db.context());
+    final conflict = garageInstallConflict([
+      for (final p in locals)
+        (kind: p.kind, status: p.status ?? '', endpoint: p.endpoint),
+    ], port);
+    if (conflict != null) throw HttpException(409, conflict);
+    final hostConflict =
+        publicHostConflict(await _providerHosts(), null, [publicUrl]);
+    if (hostConflict != null) throw HttpException(409, hostConflict);
+    for (final failed in locals.where(
+        (p) => p.kind == 'garage' && p.status == 'failed')) {
+      await Query<StorageProvider>(StorageProviderTable.metadata)
+          .where(StorageProviderTable.id.eq(failed.id!))
+          .delete()
+          .run(_db.context());
     }
 
     final now = DateTime.now().toUtc();
@@ -145,6 +223,11 @@ class StorageService extends Service {
         !cleanConsole.startsWith('http://') &&
         !cleanConsole.startsWith('https://')) {
       throw HttpException(422, 'Console URL must start with http:// or https://');
+    }
+    if (isLocal(p.kind)) {
+      final conflict = publicHostConflict(await _providerHosts(), id,
+          [clean, if (updateConsole) cleanConsole]);
+      if (conflict != null) throw HttpException(409, conflict);
     }
     await _patchProvider(id, {
       'publicUrl': clean.isEmpty ? null : clean,
