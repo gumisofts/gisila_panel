@@ -19,6 +19,7 @@ import {
   Checkbox,
   CodeSnippet,
   InlineLoading,
+  InlineNotification,
   Link as CarbonLink,
   Modal,
   NumberInput,
@@ -89,7 +90,12 @@ export default function StoragePage() {
   const [connectorOpen, setConnectorOpen] = useState(false);
 
   const providers = data?.results ?? [];
-  const hasLocal = providers.some((p) => isLocal(p.kind));
+  // One Garage per host. A MinIO may stay next to it while its buckets move
+  // to Garage (the backend allows exactly that).
+  const hasGarage = providers.some(
+    (p) => p.kind === "garage" && p.status !== "failed",
+  );
+  const hasMinio = providers.some((p) => p.kind === "minio");
 
   return (
     <Page>
@@ -106,7 +112,7 @@ export default function StoragePage() {
             >
               Add connector
             </Button>
-            {!hasLocal && (
+            {!hasGarage && (
               <Button
                 size="sm"
                 renderIcon={BareMetalServer}
@@ -137,7 +143,11 @@ export default function StoragePage() {
         </Stack>
       )}
 
-      <InstallGarageDialog open={installOpen} onOpenChange={setInstallOpen} />
+      <InstallGarageDialog
+        open={installOpen}
+        onOpenChange={setInstallOpen}
+        migratingFromMinio={hasMinio}
+      />
       <AddConnectorDialog open={connectorOpen} onOpenChange={setConnectorOpen} />
     </Page>
   );
@@ -557,9 +567,11 @@ function CredentialList({ rows }: { rows: (string | null | undefined)[][] }) {
 function InstallGarageDialog({
   open,
   onOpenChange,
+  migratingFromMinio,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
+  migratingFromMinio: boolean;
 }) {
   const [form, setForm] = useState({
     displayName: "Garage",
@@ -602,6 +614,15 @@ function InstallGarageDialog({
       size="sm"
     >
       <Stack gap={5}>
+        {migratingFromMinio && (
+          <InlineNotification
+            kind="info"
+            lowContrast
+            hideCloseButton
+            title="Garage installs next to MinIO"
+            subtitle="Apps keep using MinIO until you switch them. Pick a port that doesn't overlap MinIO's, and leave the public URL empty while MinIO still uses its hostname."
+          />
+        )}
         <TextInput
           id="garage-display-name"
           labelText="Display name"
