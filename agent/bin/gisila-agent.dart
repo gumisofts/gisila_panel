@@ -4395,7 +4395,13 @@ const _garageSha256 = {
       '69b6040cef428b993500c17dd0d0c1240acf2f3f667b9b05ceba4b9660db4e8c',
 };
 const _garageBin = '/usr/local/bin/gisila-garage-$_garageVersion';
-const _garageConf = '/etc/gisila/garage.toml';
+// Its own directory: the installer makes /etc/gisila 0750 gisila:gisila,
+// which the gisila-garage user can't enter, so a config there is unreadable
+// to the server ("Permission denied") and Garage never starts.
+const _garageConfDir = '/etc/gisila-garage';
+const _garageConf = '$_garageConfDir/garage.toml';
+// Where releases up to 0.1.6 wrote it; read once for the RPC secret.
+const _garageLegacyConf = '/etc/gisila/garage.toml';
 const _garageUnit = '/etc/systemd/system/gisila-garage.service';
 const _garageUser = 'gisila-garage';
 
@@ -4446,11 +4452,14 @@ Future<void> _garageInstall({
   await _sudo('mkdir', ['-p', '$dataDir/meta', '$dataDir/data']);
   await _sudo('chown', ['-R', '$_garageUser:$_garageUser', dataDir]);
   await _sudo('chmod', ['0750', dataDir]);
-  await _sudo('mkdir', ['-p', '/etc/gisila'], failOk: true);
+  await _sudo('install', ['-d', '-o', 'root', '-g', _garageUser, '-m', '0750',
+      _garageConfDir]);
 
   // Keep the RPC secret across reinstalls: the node's identity and data are
   // tied to it.
-  final existing = await _readPrivFile(_garageConf) ?? '';
+  final existing = await _readPrivFile(_garageConf) ??
+      await _readPrivFile(_garageLegacyConf) ??
+      '';
   final rpcSecret =
       RegExp(r'rpc_secret = "([0-9a-f]{64})"').firstMatch(existing)?.group(1) ??
           _randomHex(32);
@@ -4476,6 +4485,7 @@ index = "index.html"
 ''');
   await _sudo('chown', ['root:$_garageUser', _garageConf]);
   await _sudo('chmod', ['0640', _garageConf]);
+  await _sudo('rm', ['-f', _garageLegacyConf], failOk: true);
 
   await _writeFileSudo(_garageUnit, '''
 [Unit]
@@ -4584,7 +4594,8 @@ Future<void> _garageUninstall({
   await _sudo('systemctl', ['daemon-reload'], failOk: true);
   if (purge) {
     await _sudo('rm', ['-rf', dataDir], failOk: true);
-    await _sudo('rm', ['-f', _garageConf], failOk: true);
+    await _sudo('rm', ['-rf', _garageConfDir], failOk: true);
+    await _sudo('rm', ['-f', _garageLegacyConf], failOk: true);
   }
   await Applier().removeGarageVhost();
 }
