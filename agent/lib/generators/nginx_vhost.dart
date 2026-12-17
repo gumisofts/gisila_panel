@@ -1,5 +1,20 @@
 import 'dart:io';
 
+/// Sets `$gisila_connection` for a proxying `server` block: `upgrade` when the
+/// client asked for one (WebSockets), otherwise `close`.
+///
+/// Sending `Connection: upgrade` on every request makes dart:io treat each one
+/// as an upgrade and drop its body, so a Dart app sees every POST as empty.
+/// `infra/nginx-panel.conf` does the same with a `map`; a per-server variable
+/// keeps each generated file self-contained.
+const _connectionHeader = r'''
+
+    set $gisila_connection close;
+    if ($http_upgrade) {
+        set $gisila_connection upgrade;
+    }
+''';
+
 /// Render a Nginx vhost that reverse-proxies a hostname to the local MinIO
 /// S3 API so the object store is reachable at a public URL.
 ///
@@ -61,6 +76,7 @@ class MinioNginxVhost {
 
   /// Console proxy settings (websockets). Shared by the :80 and :443 blocks.
   String get _consoleLocations => '''
+$_connectionHeader
     ignore_invalid_headers off;
     client_max_body_size 0;
     proxy_buffering off;
@@ -75,7 +91,7 @@ class MinioNginxVhost {
 
         # The console uses websockets for live stats / the object browser.
         proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection "upgrade";
+        proxy_set_header Connection \$gisila_connection;
 
         proxy_connect_timeout 300;
         proxy_read_timeout 300;
@@ -530,7 +546,7 @@ $cache        try_files \$uri =404;
 '''
         : '';
     return '''
-$staticBlock$mediaBlock$protectedBlock
+$_connectionHeader$staticBlock$mediaBlock$protectedBlock
     location / {
         proxy_pass http://127.0.0.1:$port;
         proxy_http_version 1.1;
@@ -539,7 +555,7 @@ $staticBlock$mediaBlock$protectedBlock
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection "upgrade";
+        proxy_set_header Connection \$gisila_connection;
 
         proxy_read_timeout 60s;
         proxy_send_timeout 60s;

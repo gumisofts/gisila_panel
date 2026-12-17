@@ -65,6 +65,23 @@ server {
   });
 
   group('NginxVhost', () {
+    test('asks the app to upgrade only when the client did', () {
+      final conf = NginxVhost(
+        appId: 7,
+        port: 3007,
+        hostnames: ['a.example.com', 'b.example.com'],
+      ).render();
+      expect(conf, isNot(contains('Connection "upgrade"')));
+      expect(
+        r'proxy_set_header Connection $gisila_connection;'.allMatches(conf),
+        hasLength(2),
+      );
+      expect(
+        r'set $gisila_connection close;'.allMatches(conf),
+        hasLength(2),
+      );
+    });
+
     test('emits one HTTP server block per unique hostname', () {
       final conf = NginxVhost(
         appId: 7,

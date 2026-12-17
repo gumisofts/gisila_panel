@@ -385,7 +385,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         # Required for WebSocket (live log streaming)
         proxy_set_header Upgrade    $http_upgrade;
-        proxy_set_header Connection "upgrade";
+        proxy_set_header Connection $gisila_connection_upgrade;
         proxy_read_timeout 75s;
     }
 
@@ -400,6 +400,13 @@ server {
 Certbot patches the vhost in place. The result looks like this:
 
 ```nginx
+# "upgrade" only for WebSockets. Sent on every request, it makes the Dart API
+# drop request bodies.
+map $http_upgrade $gisila_connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 80;
     listen [::]:80;
@@ -436,7 +443,7 @@ server {
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade    $http_upgrade;
-        proxy_set_header Connection "upgrade";
+        proxy_set_header Connection $gisila_connection_upgrade;
         proxy_read_timeout 75s;
     }
 
